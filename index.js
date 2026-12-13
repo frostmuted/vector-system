@@ -1,16 +1,13 @@
 // Vector System: ส่วนเสริมสำหรับ SillyTavern
 // ทำ 2 อย่าง: (1) แสดงฟอร์มตั้งต้นในข้อความแรก พอกดเริ่มจะใส่ข้อมูลลงช่องแชทให้ผู้เล่นกดส่งเอง
-// (ข้อมูลจึงเป็นข้อความจริงในแชท AI จำได้ตลอด) (2) แสดงบล็อก <SYS> เป็นหน้าต่างลอยของเว็กเตอร์
+// (ข้อมูลจึงเป็นข้อความจริงในแชท AI จำได้ตลอด) (2) แสดงบล็อก <NOTICE> ท้ายข้อความของ AI เป็นป๊อปอัปแจ้งเตือนเล็กๆ
+// คำพูดและท่าทางของเว็กเตอร์อยู่ในข้อความแชทปกติ ส่วนเสริมไม่ได้แสดงเป็นหน้าต่างหรือรูปอีกแล้ว (ตั้งแต่ 0.6.0)
 
 const MODULE = 'vector_system';
 const SETUP_KEY = 'vector_user_setup';    // คีย์ที่เก็บข้อมูลตั้งต้นใน chat metadata
 const SETUP_MARKER = '[[VECTOR_SETUP]]';  // ข้อความแรกของการ์ดใส่ตัวนี้ ส่วนเสริมจะแทนด้วยฟอร์ม
-const PROMPT_ID = 'vector_user_setup';    // ชื่อช่องแทรกพรอมท์
-const FACES = ['normal', 'smile', 'smirk', 'laugh', 'surprised', 'worried', 'serious', 'sad',
-    'wink', 'scheming', 'smug', 'thinking', 'bored', 'annoyed', 'angry', 'flustered'];
-const FACE_TEXT = { normal: '•_•', smile: '^_^', smirk: '¬‿¬', laugh: '>▽<', surprised: '°o°', worried: '•﹏•', serious: '▬_▬', sad: '╥_╥', wink: '^_~', scheming: '¬▽¬', smug: '￣ω￣', thinking: '-_-?', bored: '=_=', annoyed: '¬_¬', angry: '`Д´', flustered: '//_//' };
-const DEFAULTS = { enabled: true, noticeSeconds: 7, faceUrls: {}, pos: null };
-const BASE = new URL('.', import.meta.url).href; // โฟลเดอร์ของส่วนเสริมนี้
+const PROMPT_ID = 'vector_user_setup';    // ชื่อช่องแทรกพรอมท์ (รุ่นเก่าเคยใช้ ตอนนี้ใช้ล้างของเก่าเท่านั้น)
+const DEFAULTS = { enabled: true, noticeSeconds: 7 };
 
 const FORM_HTML = `<div class="panel" id="bs-form">
 <div class="hd">
@@ -79,7 +76,7 @@ const FORM_HTML = `<div class="panel" id="bs-form">
 <ul>
 <li>ช่อง persona ของ SillyTavern ให้เว้นว่างหรือใส่แค่ชื่อ ข้อมูลตัวตนกรอกที่ฟอร์มนี้แทน</li>
 <li>ถ้ามีลอบุ๊คของเรื่องที่จะเล่น ให้เปิดใช้ไว้ จะเล่นได้แม่นขึ้น</li>
-<li>เว็กเตอร์จะอยู่เป็นหน้าต่างลอยบนจอ ลากย้ายหรือย่อเก็บได้</li>
+<li>เว็กเตอร์จะพูดและทำท่าทางในแชทปกติ มีแต่คุณที่เห็นและได้ยินเขา</li>
 </ul></div>
 
 <p class="err" id="bs-err" role="alert"></p>
@@ -100,7 +97,6 @@ const log = (...a) => console.log('[Vector System]', ...a);
 function settings() {
     const store = ctx().extensionSettings;
     store[MODULE] = Object.assign({}, DEFAULTS, store[MODULE]);
-    if (!store[MODULE].faceUrls) store[MODULE].faceUrls = {};
     return store[MODULE];
 }
 const saveSettings = () => ctx().saveSettingsDebounced();
@@ -397,53 +393,11 @@ function mountForm(box) {
     });
 }
 
-// ---------- หน้าต่างลอยของเว็กเตอร์ ----------
+// ---------- แจ้งเตือน ----------
+// ข้อความของ AI ลงท้ายด้วยบล็อก <SYS><NOTICE>...</NOTICE></SYS> ได้ (regex ด้านบนซ่อนบล็อกนี้จากแชท)
+// ส่วนเสริมอ่านบล็อกจากข้อความจริง แล้วแสดงแต่ละ NOTICE เป็นป๊อปอัปเล็กที่หายเอง
 
 let layer = null;
-const faceCache = {}; // ผลตรวจรูปแต่ละสีหน้า: URL หรือ null
-const EYE = '#f0b64a', GOLD = '#e9d8a6';
-
-// หน้าตาของรูปจำลอง ใช้ตอนที่ยังไม่มีรูปจริง (b = คิ้ว, e = ตา, m = ปาก)
-const FACE_PARTS = {
-    normal: { b: ['', ''], e: 'r', m: '<path d="M54 78h12"/>' },
-    smile: { b: ['', ''], e: 'r', m: '<path d="M52 75q8 8 16 0"/>' },
-    smirk: { b: ['M42 50h12', 'M66 45l12-3'], e: 'r', m: '<path d="M53 78q8 1 14-4"/>' },
-    laugh: { b: ['', ''], e: 'a', m: '<path d="M50 74h20q-2 11-10 11t-10-11z" fill="#7a2d3a"/>' },
-    surprised: { b: ['M43 43h10', 'M67 43h10'], e: 'o', m: '<ellipse cx="60" cy="79" rx="4" ry="5" fill="#7a2d3a"/>' },
-    worried: { b: ['M42 52L54 46', 'M66 46L78 52'], e: 'r', m: '<path d="M52 80q4-4 8 0t8 0"/>' },
-    serious: { b: ['M42 47L54 52', 'M66 52L78 47'], e: 'r', m: '<path d="M52 79h16"/>' },
-    sad: { b: ['M42 53L54 47', 'M66 47L78 53'], e: 'r', m: '<path d="M52 82q8-8 16 0"/>' },
-    wink: { b: ['', ''], e: 'a', m: '<path d="M52 76q8 7 18-2"/>' },
-    scheming: { b: ['M42 47L54 52', 'M66 50L78 43'], e: 'r', m: '<path d="M48 74q12 12 26-2z" fill="#7a2d3a"/>' },
-    smug: { b: ['M42 49h12', 'M66 46h12'], e: 'a', m: '<path d="M52 77q10 4 17-4"/>' },
-    thinking: { b: ['M42 50h12', 'M66 44l12-2'], e: 'r', m: '<path d="M56 79h10"/>' },
-    bored: { b: ['M42 51h12', 'M66 51h12'], e: 'r', m: '<path d="M53 80h14"/>' },
-    annoyed: { b: ['M42 49L54 52', 'M66 52h12'], e: 'r', m: '<path d="M52 81q6-4 14-1"/>' },
-    angry: { b: ['M42 44L55 54', 'M65 54L78 44'], e: 'r', m: '<path d="M50 82q10-9 20 0z" fill="#7a2d3a"/>' },
-    flustered: { b: ['M42 48L54 45', 'M66 45L78 48'], e: 'o', m: '<path d="M51 79q3-4 6 0t6 0t6 0"/>' },
-};
-
-// แยกบล็อก <SYS> เป็นรายการแต่ละชนิด
-function parseSys(text) {
-    const block = /<SYS>([\s\S]*?)<\/SYS>/i.exec(text || '');
-    if (!block) return null;
-    const out = { vector: [], info: [], notice: [], alert: [] };
-    const item = /<(VECTOR|INFO|NOTICE|ALERT)([^>]*)>([\s\S]*?)<\/\1>/gi;
-    let m;
-    while ((m = item.exec(block[1]))) {
-        const kind = m[1].toLowerCase(), attrs = m[2], body = m[3].trim();
-        if (kind === 'vector') {
-            const face = (/face\s*=\s*"?(\w+)/i.exec(attrs) || [])[1] || 'normal';
-            out.vector.push({ face: face.toLowerCase(), text: body });
-        } else if (kind === 'info') {
-            const title = (/title\s*=\s*"?([^">]+)/i.exec(attrs) || [])[1] || 'ข้อมูล';
-            out.info.push({ title: title.trim(), text: body });
-        } else {
-            out[kind].push({ text: body });
-        }
-    }
-    return out;
-}
 
 function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -452,84 +406,17 @@ function el(tag, cls, text) {
     return e;
 }
 
-// หารูปสีหน้า: ลิงก์ที่ตั้งไว้ในหน้าตั้งค่า ถ้าไม่มีใช้ assets/faces/<ชื่อ>.png ถ้าไม่มีเลยใช้รูปจำลอง
-// โหลดพลาด (เน็ตมือถือสะดุด) จะลองซ้ำอีกครั้ง และจำว่าพลาดแค่ 10 วินาที ไม่ใช่ตลอดไป
-const facePending = {}, faceFailAt = {};
-function resolveFace(face) {
-    if (faceCache[face]) return Promise.resolve(faceCache[face]);
-    if (facePending[face]) return facePending[face];
-    if (faceFailAt[face] && Date.now() - faceFailAt[face] < 10000) return Promise.resolve(null);
-    const url = settings().faceUrls[face] || BASE + 'assets/faces/' + face + '.png';
-    const tryLoad = () => new Promise(resolve => {
-        const img = new Image();
-        img.onload = () => resolve(true);
-        img.onerror = () => resolve(false);
-        img.src = url;
-    });
-    facePending[face] = tryLoad()
-        .then(ok => ok || new Promise(r => setTimeout(r, 1000)).then(tryLoad))
-        .then(ok => {
-            delete facePending[face];
-            if (ok) { faceCache[face] = url; delete faceFailAt[face]; return url; }
-            faceFailAt[face] = Date.now();
-            console.warn('[Vector System] โหลดรูปสีหน้าไม่ได้:', url);
-            return null;
-        });
-    return facePending[face];
-}
-
-function eyesSvg(kind) {
-    if (kind === 'a') return '<path d="M43 64q5-9 10 0M67 64q5-9 10 0" stroke="' + EYE + '" stroke-width="3" fill="none"/>';
-    if (kind === 'o') return '<circle cx="48" cy="62" r="6" fill="' + EYE + '"/><circle cx="72" cy="62" r="6" fill="' + EYE + '"/><circle cx="50" cy="60" r="2" fill="#fff"/><circle cx="74" cy="60" r="2" fill="#fff"/>';
-    return '<rect x="43" y="55" width="10" height="14" rx="2" fill="' + EYE + '"/><rect x="67" y="55" width="10" height="14" rx="2" fill="' + EYE + '"/><rect x="46" y="57" width="3" height="3" fill="#fff"/><rect x="70" y="57" width="3" height="3" fill="#fff"/>';
-}
-
-function placeholderSvg(face) {
-    const f = FACE_PARTS[face] || FACE_PARTS.normal;
-    const brows = (f.b[0] ? '<path d="' + f.b[0] + '"/>' : '') + (f.b[1] ? '<path d="' + f.b[1] + '"/>' : '');
-    return '<svg viewBox="0 0 120 120" aria-hidden="true">' +
-        '<path d="M14 120c2-26 18-36 46-36s44 10 46 36z" fill="#1b1820"/>' +
-        '<path d="M40 88q20 14 40 0" stroke="#8f2435" stroke-width="5" fill="none"/>' +
-        '<polygon points="60,100 66,103 66,110 60,113 54,110 54,103" fill="none" stroke="' + GOLD + '" stroke-width="2"/>' +
-        '<circle cx="60" cy="62" r="32" fill="#f3dfd6"/>' +
-        '<path d="M26 62C24 30 46 22 60 22s36 8 34 40c-6-14-14-22-34-22S32 48 26 62z" fill="#2a2433"/>' +
-        '<polygon points="44,6 44,24 49,20 52,28 55,27 52,19 58,19" fill="#2a2433" stroke="#7b5ca8" stroke-width="1"/>' +
-        '<ellipse cx="62" cy="12" rx="22" ry="5" fill="none" stroke="' + GOLD + '" stroke-width="2.5"/>' +
-        eyesSvg(f.e) +
-        '<g stroke="#4b5d78" stroke-width="2.5" stroke-linecap="round" fill="none">' + brows + f.m + '</g></svg>';
-}
-
-// ใส่รูปสีหน้าลงทั้งตัวใหญ่และตราตอนย่อ: ใส่รูปจำลองก่อน แล้วสลับเป็นรูปจริงถ้ามี
-function setFace(cp, mini, face) {
-    const key = FACE_PARTS[face] ? face : 'normal';
-    cp.dataset.face = key;
-    const fallback = placeholderSvg(key);
-    cp.innerHTML = fallback;
-    mini.innerHTML = fallback;
-    resolveFace(key).then(url => {
-        if (!url || cp.dataset.face !== key) return;
-        const html = '<img alt="" src="' + escAttr(url) + '">';
-        cp.innerHTML = html;
-        mini.innerHTML = html;
-    });
-}
-
-const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-
-// พิมพ์ข้อความทีละตัว ข้อความยาวจะพิมพ์ทีละหลายตัวเพื่อไม่ให้รอนาน
-function typeInto(box, text) {
-    clearInterval(box._t);
-    box._full = text;
-    if (reduceMotion()) { box.textContent = text; box.classList.remove('typing'); return; }
-    const step = Math.max(1, Math.ceil(text.length / 100));
-    let i = 0;
-    box.textContent = '';
-    box.classList.add('typing');
-    box._t = setInterval(() => {
-        i += step;
-        box.textContent = text.slice(0, i);
-        if (i >= text.length) { clearInterval(box._t); box.classList.remove('typing'); }
-    }, 26);
+function parseNotices(text) {
+    const block = /<SYS>([\s\S]*?)<\/SYS>/i.exec(text || '');
+    if (!block) return [];
+    const out = [];
+    const item = /<NOTICE[^>]*>([\s\S]*?)<\/NOTICE>/gi;
+    let m;
+    while ((m = item.exec(block[1]))) {
+        const body = m[1].trim();
+        if (body) out.push(body);
+    }
+    return out;
 }
 
 function ensureLayer() {
@@ -539,11 +426,10 @@ function ensureLayer() {
     layer.setAttribute('popover', 'manual'); // อยู่ top layer ของเบราว์เซอร์ ทับทุกอย่างไม่ว่าธีมตั้ง z-index เท่าไร
     document.body.appendChild(layer);
     applyPos();
-    raiseLayer();
     return layer;
 }
 
-// ยก/เปิดชั้นหน้าต่างขึ้น top layer (เรียกซ้ำเพื่อให้อยู่เหนือป๊อปอัปที่เพิ่งเปิด) ถ้าเบราว์เซอร์ไม่รองรับจะใช้ z-index เดิม
+// ยกชั้นแจ้งเตือนขึ้น top layer (เรียกซ้ำเพื่อให้อยู่เหนือป๊อปอัปที่เพิ่งเปิด) ถ้าเบราว์เซอร์ไม่รองรับจะใช้ z-index เดิม
 function raiseLayer() {
     if (!layer || typeof layer.showPopover !== 'function') return;
     try {
@@ -552,7 +438,7 @@ function raiseLayer() {
     } catch (e) { /* ใช้ z-index สำรอง */ }
 }
 
-// ตำแหน่งตั้งต้น: วางเหนือแถบพิมพ์แชทพอดี จะไม่บังช่องพิมพ์หรือปุ่มส่ง (คำนวณจากความสูงจริงของแถบ)
+// ตำแหน่ง: วางเหนือแถบพิมพ์แชทพอดี จะไม่บังช่องพิมพ์หรือปุ่มส่ง (คำนวณจากความสูงจริงของแถบ)
 function dockBottom() {
     const tops = ['send_form', 'form_sheld']
         .map(id => document.getElementById(id))
@@ -566,95 +452,11 @@ function dockBottom() {
 
 function applyPos() {
     if (!layer) return;
-    const pos = settings().pos;
-    layer.style.left = pos ? pos.left + 'px' : '';
-    layer.style.top = pos ? pos.top + 'px' : '';
-    layer.style.right = pos ? 'auto' : '';
-    if (pos) { layer.style.bottom = 'auto'; return; }
     const b = dockBottom();
     layer.style.bottom = b != null ? b + 'px' : '';
 }
 
-// หน้าต่างเว็กเตอร์: ตัวใหญ่โผล่เหนือกรอบ พูดได้หลายช่วง กดถัดไปเพื่อเปลี่ยนสีหน้าและข้อความ
-function buildVector(lines) {
-    let page = 0;
-    const w = el('div', 'win vector boot');
-    w.innerHTML =
-        '<div class="cp"></div><div class="pts"></div>' +
-        '<div class="chip" title="ขยาย"><div class="mini"></div><i class="dot"></i></div>' +
-        '<div class="fr"><div class="in">' +
-        '<div class="hd"><span class="ttl"><span class="nm">เว็กเตอร์</span><span class="sub">SYSTEM ASSISTANT</span></span><span class="sp"></span><span class="no">No. 001</span><button class="mnb" aria-label="ย่อหน้าต่าง">–</button></div>' +
-        '<div class="bd"><div class="tx"></div></div>' +
-        '<div class="ft"><span class="pgs"></span><button class="go">ถัดไป</button></div>' +
-        '</div></div>';
-    const q = (s) => w.querySelector(s);
-    if (cardWindow().name) q('.nm').textContent = cardWindow().name;
-    if (cardWindow().sub) q('.sub').textContent = cardWindow().sub;
-    const cp = q('.cp'), mini = q('.mini'), tx = q('.tx'), pgs = q('.pgs'), next = q('.go'), ft = q('.ft'), hd = q('.hd'), pts = q('.pts');
-
-    // ผงทองลอยขึ้นรอบตัว
-    for (let k = 0; k < 6; k++) {
-        const p = el('i', 'pt');
-        p.style.left = (16 + Math.random() * 80) + 'px';
-        p.style.animationDelay = (Math.random() * 4.2) + 's';
-        p.style.setProperty('--dx', (Math.random() * 14 - 7) + 'px');
-        pts.append(p);
-    }
-
-    // โหลดรูปของทุกหน้าไว้ล่วงหน้า ตอนกดถัดไปจะได้ขึ้นทันที
-    lines.forEach(l => resolveFace(FACE_PARTS[l.face] ? l.face : 'normal'));
-
-    function draw(animate) {
-        setFace(cp, mini, lines[page].face);
-        if (animate) { cp.classList.remove('glitch'); void cp.offsetWidth; cp.classList.add('glitch'); }
-        typeInto(tx, lines[page].text);
-        pgs.textContent = lines.map((_, k) => (k === page ? '◆' : '◇')).join(' ');
-        next.disabled = page >= lines.length - 1;
-        ft.style.display = lines.length > 1 ? '' : 'none';
-    }
-    next.onclick = () => { if (page < lines.length - 1) { page++; draw(true); } };
-    tx.onclick = () => { clearInterval(tx._t); tx.textContent = tx._full; tx.classList.remove('typing'); };
-    q('.mnb').onclick = () => w.classList.add('min');
-    q('.chip').onclick = () => w.classList.remove('min');
-
-    // ลากย้ายทั้งกลุ่มหน้าต่างจากแถบหัว แล้วจำตำแหน่งไว้
-    hd.addEventListener('pointerdown', (ev) => {
-        if (ev.target.closest('button')) return;
-        const r = layer.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
-        const move = (e) => {
-            const left = Math.min(Math.max(0, e.clientX - dx), window.innerWidth - 60);
-            const top = Math.min(Math.max(0, e.clientY - dy), window.innerHeight - 40);
-            settings().pos = { left, top };
-            applyPos();
-        };
-        const up = () => {
-            document.removeEventListener('pointermove', move);
-            document.removeEventListener('pointerup', up);
-            saveSettings();
-        };
-        document.addEventListener('pointermove', move);
-        document.addEventListener('pointerup', up);
-    });
-
-    draw(false);
-    return w;
-}
-
-// การ์ดข้อมูล (info) และเตือนอันตราย (alert)
-function buildCard(kind, title, sub, text) {
-    const w = el('div', 'win card ' + kind);
-    w.innerHTML =
-        '<div class="fr"><div class="in">' +
-        '<div class="hd"><span class="ttl"><span class="nm"></span><span class="sub"></span></span><span class="sp"></span><button class="cls">ปิด</button></div>' +
-        '<div class="bd"><div class="tx"></div></div></div></div>';
-    w.querySelector('.nm').textContent = title;
-    w.querySelector('.sub').textContent = sub;
-    w.querySelector('.tx').textContent = text;
-    w.querySelector('.cls').onclick = () => w.remove();
-    return w;
-}
-
-// แจ้งเตือนทั่วไป: แถบทองเส้นบางหดลงตามเวลาที่จะหายไป
+// แจ้งเตือน: แถบทองเส้นบางหดลงตามเวลาที่จะหายไป
 function buildNotice(text, seconds) {
     const w = el('div', 'win notice');
     w.innerHTML = '<div class="fr"><div class="in"><span></span><i class="bar"></i></div></div>';
@@ -664,83 +466,51 @@ function buildNotice(text, seconds) {
 }
 
 // quiet = ไม่เด้งแจ้งเตือนซ้ำตอนโหลดแชท
-function render(data, quiet) {
+function showNotices(text, quiet) {
+    if (quiet || !settings().enabled) return;
+    const notes = parseNotices(text);
+    if (!notes.length) return;
     ensureLayer();
     applyTheme();
-    layer.replaceChildren();
-    if (!data || !settings().enabled) return;
-    // column-reverse: ตัวที่ใส่ก่อนอยู่ล่างสุด จึงใส่เว็กเตอร์ก่อน
-    if (data.vector.length) layer.append(buildVector(data.vector));
-    data.info.forEach(i => layer.append(buildCard('info', i.title, cardWindow().infoSub || 'WORLD NOTE', i.text)));
-    data.alert.forEach(a => layer.append(buildCard('alert', 'เตือนอันตราย', cardWindow().alertSub || 'DANGER', a.text)));
     raiseLayer();
-    if (!quiet) {
-        const secs = Math.max(1, Number(settings().noticeSeconds) || 7);
-        data.notice.forEach(n => {
-            const t = buildNotice(n.text, secs);
-            layer.append(t);
-            setTimeout(() => t.remove(), secs * 1000);
-        });
-    }
+    const secs = Math.max(1, Number(settings().noticeSeconds) || 7);
+    notes.forEach(n => {
+        const t = buildNotice(n, secs);
+        layer.append(t);
+        setTimeout(() => t.remove(), secs * 1000);
+    });
 }
 
 function showMessage(id, quiet) {
     const m = ctx().chat[id];
     if (!m || m.is_user || m.is_system) return;
-    render(parseSys(m.mes), quiet);
+    showNotices(m.mes, quiet);
 }
 
 // ---------- หน้าตั้งค่า ----------
 
-const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-
 function mountSettings() {
     const s = settings();
-    const faceRows = FACES.map(f =>
-        '<label class="vector-row"><span>' + f + '</span><input type="text" class="text_pole vector-face-url" data-face="' + f +
-        '" placeholder="ว่างไว้ = assets/faces/' + f + '.png" value="' + escAttr(s.faceUrls[f] || '') + '"></label>').join('');
     const html = `
 <div class="vector-settings">
   <div class="inline-drawer">
     <div class="inline-drawer-toggle inline-drawer-header"><b>Vector System</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
     <div class="inline-drawer-content">
-      <label class="checkbox_label"><input type="checkbox" id="vector_enabled"><span>เปิดใช้งาน (หน้าต่างเว็กเตอร์)</span></label>
-      <label class="vector-row"><span>แจ้งเตือนทั่วไปหายเองใน (วินาที)</span><input type="number" class="text_pole" id="vector_notice" min="1" max="60"></label>
-      <div class="vector-sub">รูปสีหน้าของเว็กเตอร์ (ลิงก์ หรือวางไฟล์ไว้ในโฟลเดอร์ assets/faces)</div>
-      ${faceRows}
-      <div class="menu_button" id="vector_reset_pos">รีเซ็ตตำแหน่งหน้าต่าง</div>
+      <label class="checkbox_label"><input type="checkbox" id="vector_enabled"><span>เปิดใช้งาน (ป๊อปอัปแจ้งเตือน)</span></label>
+      <label class="vector-row"><span>แจ้งเตือนหายเองใน (วินาที)</span><input type="number" class="text_pole" id="vector_notice" min="1" max="60"></label>
     </div>
   </div>
 </div>`;
     $('#extensions_settings2').append(html);
-
-    $('#vector_enabled').prop('checked', s.enabled).on('change', function () { settings().enabled = this.checked; saveSettings(); showLast(true); });
+    $('#vector_enabled').prop('checked', s.enabled).on('change', function () { settings().enabled = this.checked; saveSettings(); });
     $('#vector_notice').val(s.noticeSeconds).on('input', function () { settings().noticeSeconds = Number(this.value) || 7; saveSettings(); });
-    $('.vector-face-url').on('input', function () {
-        settings().faceUrls[this.dataset.face] = this.value.trim();
-        Object.keys(faceCache).forEach(k => delete faceCache[k]);
-        Object.keys(faceFailAt).forEach(k => delete faceFailAt[k]);
-        saveSettings();
-    });
-    $('#vector_reset_pos').on('click', () => { settings().pos = null; saveSettings(); applyPos(); });
 }
 
 // ---------- เริ่มทำงาน ----------
 
-function showLast(quiet) {
-    const id = ctx().chat.length - 1;
-    if (id >= 0) showMessage(id, quiet); else if (layer) layer.replaceChildren();
-}
-
 function onRendered(id) {
     if (Number(id) !== ctx().chat.length - 1) return;
     showMessage(Number(id), false);
-}
-
-// แก้ไขข้อความเสร็จ: วาดหน้าต่างใหม่จากข้อความที่แก้ (ไม่เด้งแจ้งเตือนซ้ำ)
-function onEdited(id) {
-    if (Number(id) !== ctx().chat.length - 1) return;
-    showMessage(Number(id), true);
 }
 
 let scanQueued = false;
@@ -757,12 +527,11 @@ jQuery(async () => {
         ensureRegex();
         mountSettings();
         clearOldInjection();
+        // แจ้งเตือนเด้งเฉพาะข้อความใหม่หรือสลับ swipe (แก้ข้อความหรือโหลดแชทไม่เด้งซ้ำ)
         c.eventSource.on(ev.CHARACTER_MESSAGE_RENDERED, onRendered);
         c.eventSource.on(ev.MESSAGE_SWIPED, onRendered);
-        if (ev.MESSAGE_EDITED) c.eventSource.on(ev.MESSAGE_EDITED, onEdited);
-        if (ev.MESSAGE_UPDATED) c.eventSource.on(ev.MESSAGE_UPDATED, onEdited);
-        c.eventSource.on(ev.CHAT_CHANGED, () => { if (layer) layer.replaceChildren(); setTimeout(() => { scanForms(); showLast(true); }, 300); });
-        // แถบพิมพ์เปลี่ยนความสูง (พิมพ์หลายบรรทัด เปิดคีย์บอร์ด) ให้หน้าต่างขยับตาม
+        c.eventSource.on(ev.CHAT_CHANGED, () => { if (layer) layer.replaceChildren(); setTimeout(scanForms, 300); });
+        // แถบพิมพ์เปลี่ยนความสูง (พิมพ์หลายบรรทัด เปิดคีย์บอร์ด) ให้ป๊อปอัปขยับตาม
         window.addEventListener('resize', applyPos);
         if (window.ResizeObserver) {
             const ro = new ResizeObserver(applyPos);
@@ -770,7 +539,6 @@ jQuery(async () => {
         }
         new MutationObserver(scheduleScan).observe(document.getElementById('chat'), { childList: true, subtree: true });
         scanForms();
-        showLast(true);
         log('พร้อมใช้งาน');
     } catch (e) {
         console.error('[Vector System] เริ่มทำงานไม่สำเร็จ', e);
