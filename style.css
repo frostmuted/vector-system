@@ -57,7 +57,7 @@
 @media (prefers-reduced-motion:reduce){#bs .panel{animation:none}}
 
 @property --a{syntax:'<angle>';inherits:false;initial-value:0deg}
-#vector-layer{position:fixed;right:10px;bottom:88px;z-index:9999;display:flex;flex-direction:column-reverse;gap:14px;width:min(92vw,350px);pointer-events:none;font-family:'Prompt','Noto Sans Thai',system-ui,sans-serif;color:#e8eef6;line-height:1.6}
+#vector-layer{position:fixed;inset:auto;right:10px;bottom:88px;z-index:2147483647;margin:0;padding:0;border:0;background:transparent;overflow:visible;height:auto;max-height:none;display:flex;flex-direction:column-reverse;gap:14px;width:min(92vw,350px);pointer-events:none;font-family:'Prompt','Noto Sans Thai',system-ui,sans-serif;color:#e8eef6;line-height:1.6}
 #vector-layer *{box-sizing:border-box}
 #vector-layer .win{pointer-events:auto}
 #vector-layer .vector .hd{cursor:grab;touch-action:none}
