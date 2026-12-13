@@ -88,6 +88,7 @@ const FORM_HTML = `<div class="panel" id="bs-form">
 
 <div class="panel done" id="bs-done">
 <div class="hd"><div><h2>ใส่ลงช่องแชทแล้ว</h2><p class="sub" id="bs-doneMsg">กดส่งข้อความในช่องแชทเพื่อให้ AI จำข้อมูลนี้และเปิดฉากให้</p></div><span class="chip"><i></i>พร้อมส่ง</span></div>
+<textarea id="bs-copy" readonly style="display:none;width:100%;min-height:150px;margin:10px 0;padding:10px;box-sizing:border-box;background:#0d0d10;color:inherit;border:1px solid #555;font:inherit"></textarea>
 <button class="go" id="bs-again" type="button">ใส่ลงช่องแชทอีกครั้ง</button>
 </div>`;
 
@@ -157,14 +158,28 @@ function buildBlock(d) {
 }
 
 // ใส่ข้อมูลตั้งต้นลงช่องพิมพ์แชท ผู้เล่นกดส่งเองหนึ่งครั้ง ข้อมูลจึงเป็นข้อความจริงในประวัติแชท
-function putInChatBox(d) {
+// ส่วนเสริมอื่น (เช่น ธีมที่คุมช่องพิมพ์) อาจเขียนทับค่า จึงตรวจซ้ำและแจ้งถ้าใส่ไม่สำเร็จ
+function putInChatBox(d, onFail) {
     const box = document.getElementById('send_textarea');
-    if (!box) return false;
-    box.value = buildBlock(d);
-    box.dispatchEvent(new Event('input', { bubbles: true }));
+    const text = buildBlock(d);
+    if (!box) { onFail(text, 'หาช่องแชท (#send_textarea) ไม่เจอ'); return; }
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+    const apply = () => {
+        if (setter && setter.set) setter.set.call(box, text); else box.value = text;
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    apply();
     box.focus();
     box.scrollIntoView({ block: 'nearest' });
-    return true;
+    // ตรวจซ้ำ: ถ้ามีอะไรเขียนทับ ใส่ใหม่หนึ่งครั้ง แล้วถ้ายังไม่ติดให้แสดงข้อความให้คัดลอกเอง
+    setTimeout(() => {
+        if (box.value === text) return;
+        console.warn('[Vector System] ช่องแชทถูกเขียนทับเป็น:', JSON.stringify(box.value));
+        apply();
+        setTimeout(() => {
+            if (box.value !== text) onFail(text, 'มีส่วนเสริมหรือสคริปต์อื่นเขียนทับช่องแชทเป็น "' + box.value.slice(0, 40) + '"');
+        }, 600);
+    }, 400);
 }
 
 // รุ่นก่อนหน้าเคยแทรกข้อมูลเข้าพรอมท์เป็นระยะ ล้างช่องแทรกเก่าทิ้งเพื่อไม่ให้ข้อมูลซ้ำ
@@ -344,25 +359,41 @@ function mountForm(box) {
         return '';
     }
 
-    q('bs-go').addEventListener('click', async () => {
-        const d = collect(), err = check(d);
-        q('bs-err').style.color = '';
-        q('bs-err').textContent = err;
-        if (err) return;
-        const c = ctx();
-        // เก็บไว้กับแชทเพื่อเติมกลับเข้าฟอร์มภายหลัง (ไม่ได้ส่งให้โมเดลเอง)
-        c.chatMetadata[SETUP_KEY] = d;
-        try { await (c.saveMetadata || c.saveMetadataDebounced)(); } catch (e) { console.error('[Vector System] บันทึกไม่ได้', e); }
-        if (!putInChatBox(d)) {
-            q('bs-err').textContent = 'หาช่องแชทไม่เจอ ลองกดอีกครั้ง';
-            return;
-        }
+    // ใส่ลงช่องแชทไม่สำเร็จ: แสดงข้อความในกล่องให้คัดลอกไปวางเอง
+    const showFallback = (text, why) => {
+        console.error('[Vector System]', why);
         q('bs-form').style.display = 'none';
         q('bs-done').classList.add('on');
+        q('bs-doneMsg').textContent = why + ' คัดลอกข้อความด้านล่างไปวางในช่องแชทแล้วกดส่งได้เลย';
+        const ta = q('bs-copy');
+        ta.value = text;
+        ta.style.display = 'block';
+        ta.onclick = () => { ta.select(); try { navigator.clipboard.writeText(text); } catch (e) { /* เลือกข้อความไว้ให้คัดลอกเอง */ } };
+    };
+
+    q('bs-go').addEventListener('click', async () => {
+        const err0 = q('bs-err');
+        err0.style.color = '';
+        try {
+            const d = collect(), err = check(d);
+            err0.textContent = err;
+            if (err) return;
+            const c = ctx();
+            // เก็บไว้กับแชทเพื่อเติมกลับเข้าฟอร์มภายหลัง (ไม่ได้ส่งให้โมเดลเอง)
+            try {
+                c.chatMetadata[SETUP_KEY] = d;
+                await (c.saveMetadata || c.saveMetadataDebounced)();
+            } catch (e) { console.error('[Vector System] บันทึกไม่ได้', e); }
+            q('bs-form').style.display = 'none';
+            q('bs-done').classList.add('on');
+            putInChatBox(d, showFallback);
+        } catch (e) {
+            console.error('[Vector System] กดเริ่มเล่นแล้วผิดพลาด', e);
+            err0.textContent = 'เกิดข้อผิดพลาด: ' + (e && e.message ? e.message : e);
+        }
     });
     q('bs-again').addEventListener('click', () => {
-        const d = collect();
-        if (!putInChatBox(d)) q('bs-doneMsg').textContent = 'หาช่องแชทไม่เจอ';
+        try { putInChatBox(collect(), showFallback); } catch (e) { q('bs-doneMsg').textContent = 'เกิดข้อผิดพลาด: ' + e.message; }
     });
 }
 
@@ -422,15 +453,29 @@ function el(tag, cls, text) {
 }
 
 // หารูปสีหน้า: ลิงก์ที่ตั้งไว้ในหน้าตั้งค่า ถ้าไม่มีใช้ assets/faces/<ชื่อ>.png ถ้าไม่มีเลยใช้รูปจำลอง
+// โหลดพลาด (เน็ตมือถือสะดุด) จะลองซ้ำอีกครั้ง และจำว่าพลาดแค่ 10 วินาที ไม่ใช่ตลอดไป
+const facePending = {}, faceFailAt = {};
 function resolveFace(face) {
-    if (face in faceCache) return Promise.resolve(faceCache[face]);
+    if (faceCache[face]) return Promise.resolve(faceCache[face]);
+    if (facePending[face]) return facePending[face];
+    if (faceFailAt[face] && Date.now() - faceFailAt[face] < 10000) return Promise.resolve(null);
     const url = settings().faceUrls[face] || BASE + 'assets/faces/' + face + '.png';
-    return new Promise(resolve => {
+    const tryLoad = () => new Promise(resolve => {
         const img = new Image();
-        img.onload = () => resolve(faceCache[face] = url);
-        img.onerror = () => resolve(faceCache[face] = null);
+        img.onload = () => resolve(true);
+        img.onerror = () => resolve(false);
         img.src = url;
     });
+    facePending[face] = tryLoad()
+        .then(ok => ok || new Promise(r => setTimeout(r, 1000)).then(tryLoad))
+        .then(ok => {
+            delete facePending[face];
+            if (ok) { faceCache[face] = url; delete faceFailAt[face]; return url; }
+            faceFailAt[face] = Date.now();
+            console.warn('[Vector System] โหลดรูปสีหน้าไม่ได้:', url);
+            return null;
+        });
+    return facePending[face];
 }
 
 function eyesSvg(kind) {
@@ -507,13 +552,27 @@ function raiseLayer() {
     } catch (e) { /* ใช้ z-index สำรอง */ }
 }
 
+// ตำแหน่งตั้งต้น: วางเหนือแถบพิมพ์แชทพอดี จะไม่บังช่องพิมพ์หรือปุ่มส่ง (คำนวณจากความสูงจริงของแถบ)
+function dockBottom() {
+    const tops = ['send_form', 'form_sheld']
+        .map(id => document.getElementById(id))
+        .filter(Boolean)
+        .map(e => e.getBoundingClientRect())
+        .filter(r => r.height > 0 && r.top > window.innerHeight * 0.3)
+        .map(r => r.top);
+    if (!tops.length) return null;
+    return Math.max(10, Math.round(window.innerHeight - Math.min(...tops) + 10));
+}
+
 function applyPos() {
     if (!layer) return;
     const pos = settings().pos;
     layer.style.left = pos ? pos.left + 'px' : '';
     layer.style.top = pos ? pos.top + 'px' : '';
     layer.style.right = pos ? 'auto' : '';
-    layer.style.bottom = pos ? 'auto' : '';
+    if (pos) { layer.style.bottom = 'auto'; return; }
+    const b = dockBottom();
+    layer.style.bottom = b != null ? b + 'px' : '';
 }
 
 // หน้าต่างเว็กเตอร์: ตัวใหญ่โผล่เหนือกรอบ พูดได้หลายช่วง กดถัดไปเพื่อเปลี่ยนสีหน้าและข้อความ
@@ -541,6 +600,9 @@ function buildVector(lines) {
         p.style.setProperty('--dx', (Math.random() * 14 - 7) + 'px');
         pts.append(p);
     }
+
+    // โหลดรูปของทุกหน้าไว้ล่วงหน้า ตอนกดถัดไปจะได้ขึ้นทันที
+    lines.forEach(l => resolveFace(FACE_PARTS[l.face] ? l.face : 'normal'));
 
     function draw(animate) {
         setFace(cp, mini, lines[page].face);
@@ -657,6 +719,7 @@ function mountSettings() {
     $('.vector-face-url').on('input', function () {
         settings().faceUrls[this.dataset.face] = this.value.trim();
         Object.keys(faceCache).forEach(k => delete faceCache[k]);
+        Object.keys(faceFailAt).forEach(k => delete faceFailAt[k]);
         saveSettings();
     });
     $('#vector_reset_pos').on('click', () => { settings().pos = null; saveSettings(); applyPos(); });
@@ -699,6 +762,12 @@ jQuery(async () => {
         if (ev.MESSAGE_EDITED) c.eventSource.on(ev.MESSAGE_EDITED, onEdited);
         if (ev.MESSAGE_UPDATED) c.eventSource.on(ev.MESSAGE_UPDATED, onEdited);
         c.eventSource.on(ev.CHAT_CHANGED, () => { if (layer) layer.replaceChildren(); setTimeout(() => { scanForms(); showLast(true); }, 300); });
+        // แถบพิมพ์เปลี่ยนความสูง (พิมพ์หลายบรรทัด เปิดคีย์บอร์ด) ให้หน้าต่างขยับตาม
+        window.addEventListener('resize', applyPos);
+        if (window.ResizeObserver) {
+            const ro = new ResizeObserver(applyPos);
+            ['send_form', 'form_sheld'].forEach(id => { const e = document.getElementById(id); if (e) ro.observe(e); });
+        }
         new MutationObserver(scheduleScan).observe(document.getElementById('chat'), { childList: true, subtree: true });
         scanForms();
         showLast(true);
