@@ -1,6 +1,6 @@
 // Vector System: ส่วนเสริมสำหรับ SillyTavern
-// ทำ 4 อย่าง: (1) แสดงฟอร์มตั้งต้นในข้อความแรก (2) เก็บข้อมูลตั้งต้นของ {{user}} ไว้กับแชท
-// (3) ส่งข้อมูลนั้นให้โมเดลเป็นระยะ (4) แสดงบล็อก <SYS> เป็นหน้าต่างลอยของเว็กเตอร์
+// ทำ 2 อย่าง: (1) แสดงฟอร์มตั้งต้นในข้อความแรก พอกดเริ่มจะใส่ข้อมูลลงช่องแชทให้ผู้เล่นกดส่งเอง
+// (ข้อมูลจึงเป็นข้อความจริงในแชท AI จำได้ตลอด) (2) แสดงบล็อก <SYS> เป็นหน้าต่างลอยของเว็กเตอร์
 
 const MODULE = 'vector_system';
 const SETUP_KEY = 'vector_user_setup';    // คีย์ที่เก็บข้อมูลตั้งต้นใน chat metadata
@@ -9,7 +9,7 @@ const PROMPT_ID = 'vector_user_setup';    // ชื่อช่องแทร�
 const FACES = ['normal', 'smile', 'smirk', 'laugh', 'surprised', 'worried', 'serious', 'sad',
     'wink', 'scheming', 'smug', 'thinking', 'bored', 'annoyed', 'angry', 'flustered'];
 const FACE_TEXT = { normal: '•_•', smile: '^_^', smirk: '¬‿¬', laugh: '>▽<', surprised: '°o°', worried: '•﹏•', serious: '▬_▬', sad: '╥_╥', wink: '^_~', scheming: '¬▽¬', smug: '￣ω￣', thinking: '-_-?', bored: '=_=', annoyed: '¬_¬', angry: '`Д´', flustered: '//_//' };
-const DEFAULTS = { enabled: true, every: 7, noticeSeconds: 7, faceUrls: {}, pos: null };
+const DEFAULTS = { enabled: true, noticeSeconds: 7, faceUrls: {}, pos: null };
 const BASE = new URL('.', import.meta.url).href; // โฟลเดอร์ของส่วนเสริมนี้
 
 const FORM_HTML = `<div class="panel" id="bs-form">
@@ -87,7 +87,8 @@ const FORM_HTML = `<div class="panel" id="bs-form">
 </div>
 
 <div class="panel done" id="bs-done">
-<div class="hd"><div><h2>บันทึกแล้ว</h2><p class="sub" id="bs-doneMsg">กำลังเปิดฉากให้</p></div><span class="chip"><i></i>เชื่อมต่อแล้ว</span></div>
+<div class="hd"><div><h2>ใส่ลงช่องแชทแล้ว</h2><p class="sub" id="bs-doneMsg">กดส่งข้อความในช่องแชทเพื่อให้ AI จำข้อมูลนี้และเปิดฉากให้</p></div><span class="chip"><i></i>พร้อมส่ง</span></div>
+<button class="go" id="bs-again" type="button">ใส่ลงช่องแชทอีกครั้ง</button>
 </div>`;
 
 const ctx = () => SillyTavern.getContext();
@@ -127,7 +128,7 @@ function ensureRegex() {
 // ---------- ส่งข้อมูลตั้งต้นของ {{user}} ให้โมเดลเป็นระยะ ----------
 
 function buildBlock(d) {
-    const lines = ['[ข้อมูลตั้งต้นของ {{user}}]'];
+    const lines = ['[ข้อมูลตั้งต้นของฉัน ก่อนเริ่มเล่น: AI ต้องจำและใช้ตลอดการเล่น]'];
     if (d.story) lines.push('เรื่องที่เข้าไป: ' + d.story);
     if (d.startPoint) lines.push('เริ่มตรงไหนของเนื้อเรื่อง: ' + d.startPoint);
     if (d.past) lines.push('ตัวตนเดิมก่อนหลุดเข้ามา: ' + d.past);
@@ -155,26 +156,20 @@ function buildBlock(d) {
     return lines.join('\n');
 }
 
-// ทำงานก่อนสร้างข้อความทุกครั้ง: ล้างช่องแทรกก่อน แล้วใส่เฉพาะรอบที่ถึงกำหนด
-// คิดจากลำดับข้อความ จึงได้ผลเหมือนเดิมเวลากดสร้างใหม่หรือ swipe
-function updateInjection(type, params, dryRun) {
-    try {
-        const c = ctx(), s = settings();
-        // (key, value, position 1 = ในแชท, depth, scan, role 0 = system)
-        c.setExtensionPrompt(PROMPT_ID, '', 1, 1, false, 0);
-        if (!s.enabled || dryRun || type === 'quiet') return;
-        const data = c.chatMetadata && c.chatMetadata[SETUP_KEY];
-        if (!data) return;
-        const redo = type === 'swipe' || type === 'regenerate';
-        const count = c.chat.length - (redo ? 1 : 0);
-        const every = Math.max(1, Number(s.every) || 7);
-        // การสร้างข้อความแต่ละรอบห่างกัน 2 ข้อความ จึงนับเศษ 0 และ 1 เป็นรอบที่ถึงกำหนด
-        if (count <= 2 || count % every < 2) {
-            c.setExtensionPrompt(PROMPT_ID, buildBlock(data), 1, 1, false, 0);
-        }
-    } catch (e) {
-        console.error('[Vector System] แทรกข้อมูลตั้งต้นไม่ได้', e);
-    }
+// ใส่ข้อมูลตั้งต้นลงช่องพิมพ์แชท ผู้เล่นกดส่งเองหนึ่งครั้ง ข้อมูลจึงเป็นข้อความจริงในประวัติแชท
+function putInChatBox(d) {
+    const box = document.getElementById('send_textarea');
+    if (!box) return false;
+    box.value = buildBlock(d);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.focus();
+    box.scrollIntoView({ block: 'nearest' });
+    return true;
+}
+
+// รุ่นก่อนหน้าเคยแทรกข้อมูลเข้าพรอมท์เป็นระยะ ล้างช่องแทรกเก่าทิ้งเพื่อไม่ให้ข้อมูลซ้ำ
+function clearOldInjection() {
+    try { ctx().setExtensionPrompt(PROMPT_ID, '', 1, 1, false, 0); } catch (e) { /* ไม่มีก็ไม่เป็นไร */ }
 }
 
 // ---------- ฟอร์มข้อความแรก ----------
@@ -355,23 +350,19 @@ function mountForm(box) {
         q('bs-err').textContent = err;
         if (err) return;
         const c = ctx();
-        const firstTime = !(c.chatMetadata && c.chatMetadata[SETUP_KEY]);
+        // เก็บไว้กับแชทเพื่อเติมกลับเข้าฟอร์มภายหลัง (ไม่ได้ส่งให้โมเดลเอง)
         c.chatMetadata[SETUP_KEY] = d;
-        await (c.saveMetadata || c.saveMetadataDebounced)();
-        if (!firstTime) {
-            q('bs-err').style.color = '#5fe3e8';
-            q('bs-err').textContent = 'บันทึกการแก้ไขแล้ว';
+        try { await (c.saveMetadata || c.saveMetadataDebounced)(); } catch (e) { console.error('[Vector System] บันทึกไม่ได้', e); }
+        if (!putInChatBox(d)) {
+            q('bs-err').textContent = 'หาช่องแชทไม่เจอ ลองกดอีกครั้ง';
             return;
         }
-        // ครั้งแรก: สั่งให้ AI เปิดฉากทันที
         q('bs-form').style.display = 'none';
         q('bs-done').classList.add('on');
-        try {
-            await c.executeSlashCommandsWithOptions('/trigger');
-        } catch (e) {
-            console.error('[Vector System] สั่งเปิดฉากไม่ได้', e);
-            q('bs-doneMsg').textContent = 'พิมพ์ข้อความแรกเพื่อเริ่มเรื่องได้เลย';
-        }
+    });
+    q('bs-again').addEventListener('click', () => {
+        const d = collect();
+        if (!putInChatBox(d)) q('bs-doneMsg').textContent = 'หาช่องแชทไม่เจอ';
     });
 }
 
@@ -500,9 +491,20 @@ function ensureLayer() {
     if (layer && document.body.contains(layer)) return layer;
     layer = document.createElement('div');
     layer.id = 'vector-layer';
+    layer.setAttribute('popover', 'manual'); // อยู่ top layer ของเบราว์เซอร์ ทับทุกอย่างไม่ว่าธีมตั้ง z-index เท่าไร
     document.body.appendChild(layer);
     applyPos();
+    raiseLayer();
     return layer;
+}
+
+// ยก/เปิดชั้นหน้าต่างขึ้น top layer (เรียกซ้ำเพื่อให้อยู่เหนือป๊อปอัปที่เพิ่งเปิด) ถ้าเบราว์เซอร์ไม่รองรับจะใช้ z-index เดิม
+function raiseLayer() {
+    if (!layer || typeof layer.showPopover !== 'function') return;
+    try {
+        if (layer.matches(':popover-open')) layer.hidePopover();
+        layer.showPopover();
+    } catch (e) { /* ใช้ z-index สำรอง */ }
 }
 
 function applyPos() {
@@ -609,6 +611,7 @@ function render(data, quiet) {
     if (data.vector.length) layer.append(buildVector(data.vector));
     data.info.forEach(i => layer.append(buildCard('info', i.title, cardWindow().infoSub || 'WORLD NOTE', i.text)));
     data.alert.forEach(a => layer.append(buildCard('alert', 'เตือนอันตราย', cardWindow().alertSub || 'DANGER', a.text)));
+    raiseLayer();
     if (!quiet) {
         const secs = Math.max(1, Number(settings().noticeSeconds) || 7);
         data.notice.forEach(n => {
@@ -639,8 +642,7 @@ function mountSettings() {
   <div class="inline-drawer">
     <div class="inline-drawer-toggle inline-drawer-header"><b>Vector System</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
     <div class="inline-drawer-content">
-      <label class="checkbox_label"><input type="checkbox" id="vector_enabled"><span>เปิดใช้งาน (หน้าต่างเว็กเตอร์และการส่งข้อมูลตั้งต้น)</span></label>
-      <label class="vector-row"><span>ส่งข้อมูลตั้งต้นทุกกี่ข้อความ</span><input type="number" class="text_pole" id="vector_every" min="1" max="50"></label>
+      <label class="checkbox_label"><input type="checkbox" id="vector_enabled"><span>เปิดใช้งาน (หน้าต่างเว็กเตอร์)</span></label>
       <label class="vector-row"><span>แจ้งเตือนทั่วไปหายเองใน (วินาที)</span><input type="number" class="text_pole" id="vector_notice" min="1" max="60"></label>
       <div class="vector-sub">รูปสีหน้าของเว็กเตอร์ (ลิงก์ หรือวางไฟล์ไว้ในโฟลเดอร์ assets/faces)</div>
       ${faceRows}
@@ -651,7 +653,6 @@ function mountSettings() {
     $('#extensions_settings2').append(html);
 
     $('#vector_enabled').prop('checked', s.enabled).on('change', function () { settings().enabled = this.checked; saveSettings(); showLast(true); });
-    $('#vector_every').val(s.every).on('input', function () { settings().every = Number(this.value) || 7; saveSettings(); });
     $('#vector_notice').val(s.noticeSeconds).on('input', function () { settings().noticeSeconds = Number(this.value) || 7; saveSettings(); });
     $('.vector-face-url').on('input', function () {
         settings().faceUrls[this.dataset.face] = this.value.trim();
@@ -669,8 +670,14 @@ function showLast(quiet) {
 }
 
 function onRendered(id) {
-    if (id !== ctx().chat.length - 1) return;
-    showMessage(id, false);
+    if (Number(id) !== ctx().chat.length - 1) return;
+    showMessage(Number(id), false);
+}
+
+// แก้ไขข้อความเสร็จ: วาดหน้าต่างใหม่จากข้อความที่แก้ (ไม่เด้งแจ้งเตือนซ้ำ)
+function onEdited(id) {
+    if (Number(id) !== ctx().chat.length - 1) return;
+    showMessage(Number(id), true);
 }
 
 let scanQueued = false;
@@ -686,9 +693,11 @@ jQuery(async () => {
         const ev = c.eventTypes || c.event_types;
         ensureRegex();
         mountSettings();
-        c.eventSource.on(ev.GENERATION_STARTED, updateInjection);
+        clearOldInjection();
         c.eventSource.on(ev.CHARACTER_MESSAGE_RENDERED, onRendered);
         c.eventSource.on(ev.MESSAGE_SWIPED, onRendered);
+        if (ev.MESSAGE_EDITED) c.eventSource.on(ev.MESSAGE_EDITED, onEdited);
+        if (ev.MESSAGE_UPDATED) c.eventSource.on(ev.MESSAGE_UPDATED, onEdited);
         c.eventSource.on(ev.CHAT_CHANGED, () => { if (layer) layer.replaceChildren(); setTimeout(() => { scanForms(); showLast(true); }, 300); });
         new MutationObserver(scheduleScan).observe(document.getElementById('chat'), { childList: true, subtree: true });
         scanForms();
